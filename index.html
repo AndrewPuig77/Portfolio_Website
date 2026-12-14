@@ -199,6 +199,62 @@
                 <h2 class="section-title">Featured Projects</h2>
             </div>
             <div class="projects-grid">
+                <article class="project-card project-card--featured glass" data-reveal style="--accent: #00f0ff; --accent-2: #ff2bd6">
+                    <div class="project-media">
+                        <video class="project-video" src="assets/ghost-bus/demo.mp4" poster="assets/ghost-bus/poster.png" autoplay muted loop playsinline preload="metadata" aria-label="Demo of Ghost Bus Miami: the live bus map, a day's trip results, a route report card, arrival ranges at a stop, every route's grade, and fallback mode"></video>
+                        <span class="project-badge">Self-hosted · 24/7</span>
+                    </div>
+                    <div class="project-body">
+                        <h3 class="project-title">Ghost Bus Miami</h3>
+                        <p class="project-lede">Live Miami-Dade bus tracking that shows which buses actually show up.</p>
+                        <p class="project-description">Miami-Dade's bus apps show schedules and where buses are, but not whether your bus will actually come. Some scheduled buses never show up: "ghost buses." This app tracks every bus 24/7, checks each finished trip, and grades every route.</p>
+                        <ul class="project-points">
+                            <li>Live map of about 300 buses, colored by how late each one is</li>
+                            <li>About 2,500 trips checked a day; on one day, 92% showed up and 6% were ghosts</li>
+                            <li>A letter grade for every route, and arrival ranges at each stop ("usually 7:44–7:53")</li>
+                            <li>A trip planner that warns you when your route is unreliable or running late</li>
+                            <li>Works on phones, installs to the home screen, and keeps working on a weak signal</li>
+                        </ul>
+                        <ul class="tag-list">
+                            <li>Python</li><li>FastAPI</li><li>PostgreSQL/PostGIS</li><li>Redis</li><li>React</li><li>TypeScript</li><li>Docker</li>
+                        </ul>
+                        <div class="project-links">
+                            <a href="https://andrew-puig-ideapad-flex-5-16iau7.tail036940.ts.net" target="_blank" rel="noopener" class="btn btn-sm btn-primary">Live Site<svg><use href="#i-external"/></svg></a>
+                            <a href="https://github.com/AndrewPuig77/ghost-bus-miami" target="_blank" rel="noopener" class="btn btn-sm btn-ghost"><svg><use href="#i-github"/></svg>GitHub</a>
+                            <a href="assets/ghost-bus/demo.mp4" target="_blank" rel="noopener" class="btn btn-sm btn-ghost">1-Min Video<svg><use href="#i-external"/></svg></a>
+                        </div>
+                        <p class="project-note">The live site runs on my home server. If it's offline, the video above shows it working.</p>
+
+                        <details class="project-more">
+                            <summary>Read more: how it's built &amp; challenges<svg><use href="#i-chevron"/></svg></summary>
+                            <div class="project-more-body">
+                                <h4>How it's built</h4>
+                                <ol class="flow" aria-label="Data flow">
+                                    <li>Transit feed</li><li>Python worker</li><li>Postgres/PostGIS + Redis</li><li>FastAPI</li><li>React map</li>
+                                </ol>
+                                <ul class="project-points">
+                                    <li>Plans trips in 0.1–0.5 s against about 1 million scheduled stop times</li>
+                                    <li>Stays within the data provider's limit of 180 requests per 15 minutes</li>
+                                    <li>Keeps 11 months of history</li>
+                                    <li>Falls back to schedules and history when live data goes down</li>
+                                    <li>81 automated tests run on every pull request</li>
+                                    <li>Self-hosted on a home Ubuntu server with Docker and Tailscale</li>
+                                </ul>
+
+                                <h4>Challenges</h4>
+                                <div class="challenge">
+                                    <h5>Defining a "ghost bus" fairly</h5>
+                                    <p>A bus missing from the feed isn't always a ghost: the agency may have canceled it, the feed may not track that route, or my own collector may have been down. I gave every finished trip one of five outcomes and only call it a ghost if it was scheduled, never canceled and never seen. Trips during my own data gaps are left unjudged, and routes the feed never tracks are left out. The ghost rate only counts buses that truly never came.</p>
+                                </div>
+                                <div class="challenge">
+                                    <h5>Keeping 11 months of data on a home server</h5>
+                                    <p>Raw GPS pings add up to about 0.5 GB a day. I store them in daily partitions (arrivals in monthly ones), and on the 1st of each month the oldest month is dropped whole instead of deleted row by row. Cleanup is instant, frees the disk right away, and keeps 11 months of history on a laptop.</p>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+                </article>
+
                 <article class="project-card glass" data-reveal style="--accent: #00f0ff; --accent-2: #8a2be2">
                     <div class="project-cover" aria-hidden="true">
                         <span class="project-badge">Live</span>

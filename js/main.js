@@ -1,5 +1,14 @@
 const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+// Autoplaying project demos: stay on the poster frame for reduced-motion users
+if (prefersReducedMotion) {
+    document.querySelectorAll('.project-video[autoplay]').forEach((video) => {
+        video.removeAttribute('autoplay');
+        video.pause();
+        video.controls = true;
+    });
+}
+
 // Solidify the nav background once the page is scrolled
 const nav = document.querySelector('.site-nav');
 function updateNavBackground() {
