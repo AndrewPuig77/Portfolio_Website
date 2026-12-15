@@ -1,5 +1,6 @@
 // Synthwave background: an endless neon valley with light cycles racing toward a striped sun.
-// Built on Three.js r160 with bloom post-processing. If WebGL or the CDN is unavailable,
+// Built on Three.js r160: bloom, sun rays, a reflective valley floor, a distant city,
+// ground mist, shooting stars and a sunset that follows the page scroll. If WebGL or the CDN is unavailable,
 // the canvas is removed and the CSS gradient on <body> shows instead.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -7,6 +8,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { Reflector } from 'three/addons/objects/Reflector.js';
 
 const PALETTE = {
     pink: 0xff2bd6,
@@ -27,6 +29,11 @@ const WORLD_SPEED = 14;        // how fast the ground scrolls toward the camera 
 const TRAIL_LENGTH = 24;       // light wall length behind each cycle
 const TRAIL_HEIGHT = 1.1;
 const LANE_HALF_WIDTH = 12;    // cycles stay inside the flat valley floor
+const VALLEY_HALF_WIDTH = 17;  // terrain is perfectly flat inside this band
+const CYCLE_COLORS = [PALETTE.cyan, PALETTE.hotPink, PALETTE.amber];
+const TRAIL_SAMPLES = 6;       // points per light wall passed to the ground shader for lighting
+const SUN_HEIGHT = 20;
+const SUNSET_DROP = 36;        // how far the sun sinks by the bottom of the page
 
 const isMobile = window.matchMedia('(max-width: 768px)').matches;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -78,6 +85,7 @@ function createSky() {
         depthWrite: false,
         uniforms: {
             uTime: { value: 0 },
+            uSunset: { value: 0 },
             uTop: { value: new THREE.Color(PALETTE.skyTop) },
             uMid: { value: new THREE.Color(PALETTE.skyMid) },
             uHaze: { value: new THREE.Color(PALETTE.haze) },
@@ -91,21 +99,35 @@ function createSky() {
             }
         `,
         fragmentShader: /* glsl */ `
-            uniform float uTime;
+            uniform float uTime, uSunset;
             uniform vec3 uTop, uMid, uHaze, uGlow;
             varying vec3 vDir;
             float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+            ${NOISE_GLSL}
             void main() {
                 vec3 d = normalize(vDir);
                 float y = d.y;
                 vec3 col = mix(uHaze, uMid, smoothstep(0.0, 0.2, y));
                 col = mix(col, uTop, smoothstep(0.2, 0.75, y));
+                col *= 1.0 - 0.35 * uSunset;
 
                 // Pink glow hugging the horizon behind the sun
                 // Square by multiplying: pow() with a negative base is undefined in GLSL and returns NaN on many GPUs
                 float gx = d.x * 1.6;
                 float glow = exp(-gx * gx * 6.0) * exp(-max(y, 0.0) * 9.0);
-                col += uGlow * glow * 0.22;
+                col += uGlow * glow * (0.22 - 0.1 * uSunset);
+
+                // Long, thin clouds drifting along the horizon, lit pink nearer the sun
+                float cloud = 0.0;
+                float band = smoothstep(0.015, 0.07, y) * (1.0 - smoothstep(0.14, 0.34, y));
+                if (band > 0.0) {
+                    vec2 cp = vec2(atan(d.x, -d.z) * 8.0 + uTime * 0.025, y * 28.0);
+                    float n = fbm(cp) * 0.5 + 0.5;
+                    cloud = smoothstep(0.5, 0.82, n) * band;
+                    float lit = exp(-gx * gx * 2.5) * (1.0 - 0.6 * uSunset);
+                    vec3 cloudCol = mix(uHaze * 1.6, uGlow * 0.9, lit * 0.75);
+                    col = mix(col, cloudCol, cloud * 0.4);
+                }
 
                 // Twinkling stars
                 vec2 sp = vec2(atan(d.x, -d.z), y) * 240.0;
@@ -113,8 +135,28 @@ function createSky() {
                 float h = hash(cell);
                 float star = step(0.986, h) * smoothstep(0.32, 0.0, length(fract(sp) - 0.5));
                 star *= 0.55 + 0.45 * sin(uTime * (1.0 + h * 3.0) + h * 60.0);
-                star *= smoothstep(0.1, 0.4, y);
-                col += vec3(0.85, 0.9, 1.0) * star * 1.4;
+                star *= smoothstep(0.1, 0.4, y) * (1.0 - cloud);
+                col += vec3(0.85, 0.9, 1.0) * star * (1.4 + 0.8 * uSunset);
+
+                // An occasional shooting star (about one every 13 s)
+                float period = 9.0;
+                float idx = floor(uTime / period);
+                float t = uTime - idx * period;
+                if (hash(vec2(idx, 3.7)) > 0.3 && t < 1.1) {
+                    float side = hash(vec2(idx, 9.1)) > 0.5 ? 1.0 : -1.0;
+                    vec2 start = vec2((hash(vec2(idx, 1.3)) - 0.5) * 1.1, 0.2 + hash(vec2(idx, 5.9)) * 0.13);
+                    vec2 dir = normalize(vec2(side, -0.42));
+                    vec2 head = start + dir * t * 0.45;
+                    vec2 tail = head - dir * 0.14;
+                    vec2 p = vec2(atan(d.x, -d.z), y);
+                    vec2 ba = head - tail;
+                    vec2 pa = p - tail;
+                    float along = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+                    float dist = length(pa - ba * along);
+                    float fade = smoothstep(0.0, 0.15, t) * (1.0 - smoothstep(0.7, 1.1, t));
+                    float meteor = smoothstep(0.0022, 0.0, dist) * along * along * fade * (1.0 - cloud);
+                    col += vec3(0.8, 0.95, 1.0) * meteor * 3.0;
+                }
 
                 gl_FragColor = vec4(col, 1.0);
                 #include <tonemapping_fragment>
@@ -194,7 +236,7 @@ function createSun() {
     halo.renderOrder = 1;
     group.add(halo);
 
-    group.position.set(0, 20, -340);
+    group.position.set(0, SUN_HEIGHT, -340);
     return { group, material: sunMaterial };
 }
 
@@ -217,7 +259,11 @@ function createTerrain() {
             uGround: { value: new THREE.Color(PALETTE.ground) },
             uPeak: { value: new THREE.Color(PALETTE.peak) },
             uHaze: { value: new THREE.Color(PALETTE.haze) },
-            uSun: { value: new THREE.Color(PALETTE.hotPink) }
+            uSun: { value: new THREE.Color(PALETTE.hotPink) },
+            uSunReflection: { value: 0.22 },
+            uSunset: { value: 0 },
+            uTrail: { value: Array.from({ length: TRAIL_SAMPLES * CYCLE_COLORS.length }, () => new THREE.Vector2()) },
+            uTrailColor: { value: CYCLE_COLORS.map((hex) => new THREE.Color(hex)) }
         },
         vertexShader: /* glsl */ `
             uniform float uOffset;
@@ -245,9 +291,20 @@ function createTerrain() {
         fragmentShader: /* glsl */ `
             uniform float uTime;
             uniform vec3 uLine, uLinePeak, uGround, uPeak, uHaze, uSun;
+            uniform float uSunReflection, uSunset;
+            uniform vec2 uTrail[${TRAIL_SAMPLES * CYCLE_COLORS.length}];
+            uniform vec3 uTrailColor[${CYCLE_COLORS.length}];
             varying vec3 vGrid;
             varying float vDist;
             varying float vValley;
+            ${NOISE_GLSL}
+
+            float segDist(vec2 p, vec2 a, vec2 b) {
+                vec2 pa = p - a;
+                vec2 ba = b - a;
+                float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-4), 0.0, 1.0);
+                return length(pa - ba * h);
+            }
 
             float gridLines(vec2 p, float width) {
                 vec2 fw = fwidth(p);
@@ -271,7 +328,26 @@ function createTerrain() {
                 float spread = 2.0 + vDist * 0.07;
                 float rx = vGrid.x / spread;
                 float reflection = exp(-rx * rx) * smoothstep(12.0, 170.0, vDist) * vValley;
-                col += uSun * reflection * 0.22;
+                col += uSun * reflection * uSunReflection * (1.0 - 0.5 * uSunset);
+
+                // Light thrown onto the grid by each cycle's light wall
+                if (vValley > 0.0) {
+                    vec3 trailLight = vec3(0.0);
+                    for (int i = 0; i < ${CYCLE_COLORS.length}; i++) {
+                        float dmin = 1e4;
+                        for (int j = 0; j < ${TRAIL_SAMPLES - 1}; j++) {
+                            dmin = min(dmin, segDist(vGrid.xz, uTrail[i * ${TRAIL_SAMPLES} + j], uTrail[i * ${TRAIL_SAMPLES} + j + 1]));
+                        }
+                        trailLight += uTrailColor[i] * exp(-dmin * dmin * 0.25);
+                    }
+                    col += trailLight * vValley * (0.06 + lines * 0.9);
+                }
+
+                // Low mist settling on the far valley, lit by the sun
+                float mistNoise = snoise(vec2(vGrid.x * 0.025 + uTime * 0.03, vGrid.z * 0.04)) * 0.5 + 0.5;
+                float mist = smoothstep(50.0, 170.0, vDist) * (1.0 - smoothstep(0.0, 10.0, vGrid.y)) * (0.45 + 0.55 * mistNoise);
+                vec3 mistColor = mix(uHaze * 1.5, uSun * 0.6, exp(-vGrid.x * vGrid.x * 0.0006) * (1.0 - 0.6 * uSunset));
+                col = mix(col, mistColor, mist * 0.38);
 
                 col = mix(col, uHaze, smoothstep(90.0, 300.0, vDist));
                 gl_FragColor = vec4(col, 1.0);
@@ -281,6 +357,157 @@ function createTerrain() {
         `
     });
     return new THREE.Mesh(geometry, material);
+}
+
+// A real-time mirror laid over the flat valley floor. It is drawn additively and faded at
+// the edges and in the distance, so the ground reads as wet glass rather than a mirror.
+const FloorReflectionShader = {
+    name: 'FloorReflectionShader',
+    uniforms: {
+        color: { value: null },
+        tDiffuse: { value: null },
+        textureMatrix: { value: null },
+        uTime: { value: 0 },
+        uOffset: { value: 0 },
+        uStrength: { value: 0.3 }
+    },
+    vertexShader: /* glsl */ `
+        uniform mat4 textureMatrix;
+        varying vec4 vUv;
+        varying vec3 vWorld;
+        varying float vDist;
+        void main() {
+            vUv = textureMatrix * vec4(position, 1.0);
+            vec4 world = modelMatrix * vec4(position, 1.0);
+            vWorld = world.xyz;
+            vec4 mv = viewMatrix * world;
+            vDist = -mv.z;
+            gl_Position = projectionMatrix * mv;
+        }
+    `,
+    fragmentShader: /* glsl */ `
+        uniform sampler2D tDiffuse;
+        uniform vec3 color;
+        uniform float uTime, uOffset, uStrength;
+        varying vec4 vUv;
+        varying vec3 vWorld;
+        varying float vDist;
+        void main() {
+            // Small ripples that scroll with the ground
+            float z = vWorld.z - uOffset;
+            float ripple = sin(z * 0.8 + vWorld.x * 0.15) * 0.6 + sin(z * 2.3 - vWorld.x * 0.9 + uTime * 0.7) * 0.4;
+            vec4 uv = vUv;
+            uv.x += ripple * 0.0035 * uv.w;
+            uv.y += ripple * 0.002 * uv.w;
+            // Keep the bright lights (trails, sun, cycles) and let the dim wireframe fall away
+            vec3 reflection = max(texture2DProj(tDiffuse, uv).rgb - 0.06, 0.0);
+
+            float edge = 1.0 - smoothstep(${(VALLEY_HALF_WIDTH - 5).toFixed(1)}, ${VALLEY_HALF_WIDTH.toFixed(1)}, abs(vWorld.x));
+            float fade = smoothstep(2.0, 9.0, vDist) * (1.0 - smoothstep(110.0, 270.0, vDist));
+            gl_FragColor = vec4(reflection * color * uStrength * edge * fade, 1.0);
+        }
+    `
+};
+
+function createFloorReflection(width, height) {
+    const depth = 340;
+    const reflector = new Reflector(new THREE.PlaneGeometry(VALLEY_HALF_WIDTH * 2, depth), {
+        clipBias: 0.003,
+        textureWidth: width,
+        textureHeight: height,
+        color: 0xffffff,
+        multisample: 0,
+        shader: FloorReflectionShader
+    });
+    reflector.rotation.x = -Math.PI / 2;
+    reflector.position.set(0, 0.02, -depth / 2 + 30);
+    reflector.material.transparent = true;
+    reflector.material.depthWrite = false;
+    reflector.material.blending = THREE.AdditiveBlending;
+    return reflector;
+}
+
+// A distant city on the horizon: a hazy back row, a darker front row with lit windows,
+// and a few spires with blinking beacons. More windows come on as the sun sets.
+function createSkyline() {
+    const width = 440;
+    const height = 30;
+    const material = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        extensions: { derivatives: true },
+        uniforms: {
+            uTime: { value: 0 },
+            uNight: { value: 0 },
+            uHaze: { value: new THREE.Color(PALETTE.haze) }
+        },
+        vertexShader: /* glsl */ `
+            varying vec2 vUv;
+            void main() {
+                vUv = uv;
+                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+        `,
+        fragmentShader: /* glsl */ `
+            uniform float uTime, uNight;
+            uniform vec3 uHaze;
+            varying vec2 vUv;
+            float hash1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
+            float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+            void main() {
+                float x = (vUv.x - 0.5) * ${width.toFixed(1)};
+                float y = vUv.y * ${height.toFixed(1)};
+                float aa = fwidth(y);
+
+                // Back row: wide, tall, lost in haze
+                float bc = floor(x / 7.0 + 100.0);
+                float bh = 6.0 + pow(hash1(bc + 11.0), 1.6) * 16.0;
+                float back = 1.0 - smoothstep(bh - aa, bh, y);
+
+                // Front row: narrower towers with gaps between them
+                float fwid = 4.2;
+                float fc = floor(x / fwid + 100.0);
+                float fx = fract(x / fwid);
+                float fh = 3.0 + pow(hash1(fc + 3.0), 2.2) * 14.0;
+                float front = (1.0 - smoothstep(fh - aa, fh, y)) * step(0.06, fx) * step(fx, 0.94);
+
+                float beacon = 0.0;
+                if (hash1(fc + 41.0) > 0.82) {
+                    float spire = step(abs(fx - 0.5), 0.04) * (1.0 - step(fh + 4.0, y));
+                    front = max(front, spire);
+                    vec2 bp = vec2((fx - 0.5) * fwid, y - (fh + 4.0));
+                    beacon = smoothstep(0.55, 0.0, length(bp)) * step(0.5, fract(uTime * 0.6 + hash1(fc)));
+                }
+
+                // Windows
+                vec2 wc = vec2(x / 1.4, y / 1.9);
+                vec2 wf = fract(wc);
+                vec2 wi = floor(wc);
+                float win = step(0.3, wf.x) * step(wf.x, 0.7) * step(0.3, wf.y) * step(wf.y, 0.68);
+                win *= step(0.8 - 0.22 * uNight, hash2(wi + fc * 0.37));
+                win *= front * step(y, fh - 0.8) * step(1.0, y);
+                float wh = hash2(wi * 1.7);
+                vec3 wcol = wh < 0.6 ? vec3(1.0, 0.7, 0.35) : (wh < 0.82 ? vec3(0.3, 0.9, 1.0) : vec3(1.0, 0.3, 0.8));
+
+                vec3 backCol = mix(vec3(0.02, 0.005, 0.05), uHaze, 0.6);
+                vec3 frontCol = mix(vec3(0.015, 0.004, 0.035), uHaze, 0.2);
+                vec3 col = mix(backCol, frontCol, front);
+                col += wcol * win * 1.6;
+                col += vec3(1.0, 0.1, 0.2) * beacon * 3.0;
+                col = mix(col, uHaze * 1.3, (1.0 - smoothstep(0.0, 4.0, y)) * 0.45); // ground haze
+
+                float alpha = max(max(back, front), beacon);
+                alpha *= smoothstep(0.0, 0.08, vUv.x) * smoothstep(1.0, 0.92, vUv.x);
+                gl_FragColor = vec4(col, alpha);
+                #include <tonemapping_fragment>
+                #include <colorspace_fragment>
+            }
+        `
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), material);
+    mesh.position.set(0, height / 2 - 2, -328);
+    mesh.renderOrder = 3; // after the sun, so the towers stand in front of it
+    return mesh;
 }
 
 function createDust() {
@@ -474,8 +701,40 @@ function createCycleModel(hex) {
     underglow.position.y = 0.03;
     model.add(underglow);
 
+    // Speed streaks trailing from the rear wheels; their length follows the cycle's speed
+    const streakMaterial = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        uniforms: { uColor: { value: new THREE.Color(hex) }, uTime: { value: 0 } },
+        vertexShader: /* glsl */ `
+            varying float vT;
+            void main() {
+                vT = -position.z; // 0 at the cycle, 1 at the end of the streak
+                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+        `,
+        fragmentShader: /* glsl */ `
+            uniform vec3 uColor;
+            uniform float uTime;
+            varying float vT;
+            void main() {
+                float a = pow(1.0 - clamp(vT, 0.0, 1.0), 2.0) * (0.75 + 0.25 * sin(uTime * 40.0 + vT * 20.0));
+                gl_FragColor = vec4(uColor * a * 2.5, 1.0);
+            }
+        `
+    });
+    const streakGeometry = new THREE.CylinderGeometry(0.035, 0.012, 1, 6, 1, true).rotateX(Math.PI / 2).translate(0, 0, -0.5);
+    const streaks = [];
+    for (const side of [-1, 1]) {
+        const streak = new THREE.Mesh(streakGeometry, streakMaterial);
+        streak.position.set(side * 0.17, 0.46, -1.55);
+        model.add(streak);
+        streaks.push(streak);
+    }
+
     model.scale.setScalar(1.35);
-    return { model, wheels };
+    return { model, wheels, streaks, streakMaterial };
 }
 
 // A glowing light wall that follows a cycle's path. Paths are mostly straight
@@ -546,6 +805,16 @@ class LightTrail {
 
     start(x, z) {
         this.points = [{ x, z }, { x, z }];
+        this.visible = [];
+    }
+
+    // Copy the wall's path (head first) into the ground shader's light samples.
+    writeLightSamples(target, first) {
+        const pts = this.visible.length ? this.visible : this.points.slice().reverse();
+        for (let k = 0; k < TRAIL_SAMPLES; k++) {
+            const p = pts[Math.min(k, pts.length - 1)];
+            target[first + k].set(p.x, p.z);
+        }
     }
 
     // Pin the current head as a corner and start a new moving head from it.
@@ -595,6 +864,8 @@ class LightTrail {
             visible.push({ x: pts[i].x, z: pts[i].z, d: fromHead });
         }
 
+        this.visible = visible;
+
         const span = Math.max(total - gap, 1e-3);
         const count = Math.min(visible.length, this.capacity);
         for (let i = 0; i < count; i++) {
@@ -620,8 +891,10 @@ const FORWARD = { x: 0, z: -1 };
 
 class LightCycle {
     constructor(hex, laneMin, laneMax, cruiseZ) {
-        const { model, wheels } = createCycleModel(hex);
+        const { model, wheels, streaks, streakMaterial } = createCycleModel(hex);
         this.model = model;
+        this.streaks = streaks;
+        this.streakMaterial = streakMaterial;
         this.model.rotation.order = 'YXZ';
         this.wheels = wheels;
         this.trail = new LightTrail(hex);
@@ -694,6 +967,10 @@ class LightCycle {
         this.model.position.set(this.x, 0, this.z);
         this.model.rotation.set(0, this.yaw, this.roll);
         for (const wheel of this.wheels) wheel.rotation.x += (speed * dt) / (0.44 * 1.35);
+
+        const streakLength = THREE.MathUtils.clamp(0.6 + (speed / WORLD_SPEED - 0.65) * 3.0, 0.4, 2.2);
+        for (const streak of this.streaks) streak.scale.z = streakLength;
+        this.streakMaterial.uniforms.uTime.value = time;
     }
 }
 
@@ -739,6 +1016,39 @@ const FinishShader = {
     `
 };
 
+// Light shafts: blur bright pixels toward the sun, so they stream through gaps in the city and clouds
+const GodRaysShader = {
+    uniforms: {
+        tDiffuse: { value: null },
+        uSun: { value: new THREE.Vector2(0.5, 0.6) },
+        uAspect: { value: 1 },
+        uStrength: { value: 0.9 }
+    },
+    vertexShader: FinishShader.vertexShader,
+    fragmentShader: /* glsl */ `
+        #define SAMPLES 28
+        uniform sampler2D tDiffuse;
+        uniform vec2 uSun;
+        uniform float uAspect, uStrength;
+        varying vec2 vUv;
+        float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+        void main() {
+            vec3 base = texture2D(tDiffuse, vUv).rgb;
+            vec2 delta = (vUv - uSun) * (0.9 / float(SAMPLES));
+            vec2 uv = vUv - delta * hash(vUv * 1000.0); // dither to hide banding
+            float decay = 1.0;
+            vec3 rays = vec3(0.0);
+            for (int i = 0; i < SAMPLES; i++) {
+                uv -= delta;
+                vec2 q = (uv - uSun) * vec2(uAspect, 1.0);
+                rays += max(texture2D(tDiffuse, uv).rgb - 0.7, 0.0) * exp(-dot(q, q) * 10.0) * decay;
+                decay *= 0.965;
+            }
+            gl_FragColor = vec4(base + rays * (uStrength / float(SAMPLES)), 1.0);
+        }
+    `
+};
+
 // ---------- Main ----------
 
 function init() {
@@ -754,7 +1064,7 @@ function init() {
         return;
     }
 
-    let pixelRatio = Math.min(window.devicePixelRatio, isMobile ? 1.25 : 1.5);
+    let pixelRatio = Math.min(window.devicePixelRatio, isMobile ? 1.25 : 2);
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -771,16 +1081,25 @@ function init() {
     const sun = createSun();
     const terrain = createTerrain();
     const dust = createDust();
-    scene.add(sky, sun.group, terrain, dust);
+    const skyline = createSkyline();
+    scene.add(sky, sun.group, terrain, dust, skyline);
+
+    // Reflections render the scene a second time at half resolution, so desktop only
+    const REFLECTION_SCALE = 0.5;
+    let floorReflection = null;
+    if (!isMobile) {
+        floorReflection = createFloorReflection(
+            Math.round(window.innerWidth * pixelRatio * REFLECTION_SCALE),
+            Math.round(window.innerHeight * pixelRatio * REFLECTION_SCALE)
+        );
+        scene.add(floorReflection);
+        terrain.material.uniforms.uSunReflection.value = 0.08; // the real reflection takes over
+    }
 
     // Everything that rides on the ground lives in this group, which scrolls with the terrain
     const ground = new THREE.Group();
     scene.add(ground);
-    const cycles = [
-        new LightCycle(PALETTE.cyan, -LANE_HALF_WIDTH, LANE_HALF_WIDTH, -1),
-        new LightCycle(PALETTE.hotPink, -LANE_HALF_WIDTH, LANE_HALF_WIDTH, -7),
-        new LightCycle(PALETTE.amber, -LANE_HALF_WIDTH, LANE_HALF_WIDTH, -14)
-    ];
+    const cycles = CYCLE_COLORS.map((hex, i) => new LightCycle(hex, -LANE_HALF_WIDTH, LANE_HALF_WIDTH, [-1, -7, -14][i]));
     for (const cycle of cycles) ground.add(cycle.model, cycle.trail.mesh);
 
     // Post-processing chain: scene -> bloom -> lens finish -> tone mapping/sRGB
@@ -792,6 +1111,9 @@ function init() {
     composer.setPixelRatio(pixelRatio);
     composer.setSize(window.innerWidth, window.innerHeight);
     composer.addPass(new RenderPass(scene, camera));
+    const rays = new ShaderPass(GodRaysShader);
+    rays.enabled = !isMobile; // a full-screen blur is too heavy for phones
+    composer.addPass(rays);
     const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.9, 0.55, 0.62);
     composer.addPass(bloom);
     const finish = new ShaderPass(FinishShader);
@@ -814,7 +1136,12 @@ function init() {
         renderer.setSize(w, h);
         composer.setSize(w, h);
         finish.uniforms.uResolution.value.set(w * pixelRatio, h * pixelRatio);
+        rays.uniforms.uAspect.value = w / h;
         dust.material.uniforms.uPixelRatio.value = pixelRatio;
+        floorReflection?.getRenderTarget().setSize(
+            Math.round(w * pixelRatio * REFLECTION_SCALE),
+            Math.round(h * pixelRatio * REFLECTION_SCALE)
+        );
     }
     window.addEventListener('resize', () => {
         resize();
@@ -824,7 +1151,9 @@ function init() {
 
     let time = 0;
     let offset = 0;
+    let sunset = 0;
     const lookTarget = new THREE.Vector3();
+    const sunScreen = new THREE.Vector3();
 
     function update(dt) {
         time += dt;
@@ -836,8 +1165,17 @@ function init() {
         dust.material.uniforms.uTime.value = time;
         sky.material.uniforms.uTime.value = time;
         sun.material.uniforms.uTime.value = time;
+        if (floorReflection) {
+            floorReflection.material.uniforms.uTime.value = time;
+            floorReflection.material.uniforms.uOffset.value = offset;
+        }
+        skyline.material.uniforms.uTime.value = time;
         ground.position.z = offset;
-        for (const cycle of cycles) cycle.update(dt, time, offset);
+        const trailSamples = terrain.material.uniforms.uTrail.value;
+        cycles.forEach((cycle, i) => {
+            cycle.update(dt, time, offset);
+            cycle.trail.writeLightSamples(trailSamples, i * TRAIL_SAMPLES);
+        });
     }
 
     function render() {
@@ -854,6 +1192,23 @@ function init() {
         sky.position.copy(camera.position);
         lookTarget.set(pointer.x * 4, -11 - scroll * 1.5, -80);
         camera.lookAt(lookTarget);
+        camera.updateMatrixWorld();
+
+        // Sunset: the sun sinks and the sky darkens as the visitor reads down the page
+        const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        const progress = Math.min(1, window.scrollY / maxScroll);
+        sunset += (progress - sunset) * (reducedMotion ? 1 : 0.05);
+        sun.group.position.y = SUN_HEIGHT - sunset * SUNSET_DROP;
+        sky.material.uniforms.uSunset.value = sunset;
+        terrain.material.uniforms.uSunset.value = sunset;
+        skyline.material.uniforms.uNight.value = sunset;
+
+        if (rays.enabled) {
+            sunScreen.copy(sun.group.position).project(camera);
+            rays.uniforms.uSun.value.set(sunScreen.x * 0.5 + 0.5, sunScreen.y * 0.5 + 0.5);
+            const onScreen = sunScreen.z < 1 ? 1 - THREE.MathUtils.smoothstep(Math.abs(sunScreen.x), 1.1, 1.6) : 0;
+            rays.uniforms.uStrength.value = 0.5 * onScreen * (1 - 0.5 * sunset);
+        }
 
         composer.render();
     }
@@ -867,7 +1222,7 @@ function init() {
         return;
     }
 
-    // Adaptive quality: if the first few seconds run slowly, lower resolution, then drop bloom
+    // Adaptive quality: if it runs slowly, lower resolution, then drop reflections, then bloom
     let sampleTime = 0;
     let sampleFrames = 0;
     let qualityStep = 0;
@@ -878,16 +1233,26 @@ function init() {
         const fps = sampleFrames / sampleTime;
         sampleTime = 0;
         sampleFrames = 0;
-        if (fps >= 45 || qualityStep >= 2) return;
+        if (fps >= 45 || qualityStep >= 3) return;
         qualityStep++;
         if (qualityStep === 1) {
+            pixelRatio = Math.min(pixelRatio, 1.25);
+        } else if (qualityStep === 2) {
             pixelRatio = 1;
-            renderer.setPixelRatio(pixelRatio);
-            composer.setPixelRatio(pixelRatio);
-            resize();
+            if (floorReflection) {
+                scene.remove(floorReflection);
+                floorReflection.dispose();
+                floorReflection = null;
+                terrain.material.uniforms.uSunReflection.value = 0.22;
+            }
+            rays.enabled = false;
         } else {
             bloom.enabled = false;
+            return;
         }
+        renderer.setPixelRatio(pixelRatio);
+        composer.setPixelRatio(pixelRatio);
+        resize();
     }
 
     const clock = new THREE.Clock();
