@@ -750,6 +750,7 @@ section {
 /* Featured project: full-width, demo video as the cover */
 .project-card--featured {
     grid-column: 1 / -1;
+    scroll-margin-top: calc(var(--nav-height) + 1rem);
 }
 
 .project-card--featured:hover {
@@ -836,6 +837,40 @@ section {
 
 .project-more[open] summary svg {
     transform: rotate(180deg);
+}
+
+.project-more .when-open,
+.project-more[open] .when-closed {
+    display: none;
+}
+
+.project-more[open] .when-open {
+    display: inline;
+}
+
+.project-collapse {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    color: color-mix(in srgb, var(--accent) 70%, #fff);
+}
+
+.project-collapse svg {
+    width: 1em;
+    height: 1em;
+    transform: rotate(180deg);
+}
+
+.project-collapse:hover,
+.project-more summary:hover {
+    text-decoration: underline;
 }
 
 .project-more-body {

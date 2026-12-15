@@ -9,6 +9,18 @@ if (prefersReducedMotion) {
     });
 }
 
+// "Show less" at the bottom of an expanded project: collapse it and bring the card back into view
+document.querySelectorAll('.project-collapse').forEach((button) => {
+    button.addEventListener('click', () => {
+        const details = button.closest('details');
+        details.open = false;
+        details.closest('.project-card').scrollIntoView({
+            behavior: prefersReducedMotion ? 'auto' : 'smooth',
+            block: 'start'
+        });
+    });
+});
+
 // Solidify the nav background once the page is scrolled
 const nav = document.querySelector('.site-nav');
 function updateNavBackground() {
